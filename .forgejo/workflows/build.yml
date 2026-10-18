@@ -1,0 +1,186 @@
+# Packs the Paseo daemon and CLI (@getpaseo/cli, https://github.com/getpaseo/paseo) as one Linux x64
+# glibc tarball and publishes it as a Forgejo generic package that a NixOS host downloads by hash.
+# node-pty has no Linux prebuild, so it is compiled here (the only compile); the host compiles nothing.
+name: build
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - pins.env
+      - bundle/package.json
+      - bundle/package-lock.json
+      - .forgejo/workflows/build.yml
+  workflow_dispatch:
+
+jobs:
+  paseo:
+    runs-on: ubuntu
+    timeout-minutes: 45
+    container:
+      # node:22-bookworm (Node 22 to match the Nix package's nodejs_22, glibc, gcc, make and python3
+      # for node-gyp). Pinned by digest: the runner never re-pulls an image.
+      image: docker.io/library/node@sha256:0e5f906573693feaa1e21057ebdcfdb5bd5021f050b2dc7c9deceb629c7da2a8
+    steps:
+      # v4.3.0
+      - uses: https://github.com/actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+
+      # Every step starts in the job's first cwd (forgejo-ci skill, runner fact 4b), so
+      # each one cds to an absolute path.
+      - name: Check the pins against npm
+        run: |
+          set -eu
+          cd "$GITHUB_WORKSPACE"
+          . ./pins.env
+          echo "BENCHSTEP pins $(date +%s)"
+          node --version
+          npm --version
+          [ "$(node -p 'process.versions.node.split(".")[0]')" = "$NODE_MAJOR" ] || { echo "job Node is not $NODE_MAJOR" >&2; exit 1; }
+          for p in cli server; do
+            want=$(eval echo "\$PASEO_$(echo "$p" | tr a-z A-Z)_INTEGRITY")
+            got=$(npm view "@getpaseo/$p@$PASEO_VERSION" dist.integrity)
+            [ "$got" = "$want" ] || { echo "@getpaseo/$p integrity is $got, pinned $want" >&2; exit 1; }
+          done
+          bundled=$(node -p 'require("./bundle/package.json").dependencies["@getpaseo/cli"]')
+          [ "$bundled" = "$PASEO_VERSION" ] || { echo "bundle/package.json has @getpaseo/cli $bundled, pinned $PASEO_VERSION" >&2; exit 1; }
+          locked=$(node -p 'require("./bundle/package-lock.json").packages["node_modules/@getpaseo/server"].integrity')
+          [ "$locked" = "$PASEO_SERVER_INTEGRITY" ] || { echo "lock has @getpaseo/server $locked" >&2; exit 1; }
+          echo "pins ok: paseo $PASEO_VERSION"
+
+      - name: Install from the committed lock
+        run: |
+          set -eu
+          cd "$GITHUB_WORKSPACE"
+          echo "BENCHSTEP install $(date +%s)"
+          mkdir -p /work/paseo /work/out
+          cp bundle/package.json bundle/package-lock.json /work/paseo/
+          cd /work/paseo
+          npm ci --ignore-scripts --no-audit --no-fund --os=linux --cpu=x64 --libc=glibc
+          test -f node_modules/@getpaseo/server/dist/scripts/supervisor-entrypoint.js
+          test -d node_modules/@getpaseo/server/dist/server/web-ui
+          du -sh node_modules
+
+      # The one compile: node-pty ships prebuilds for darwin and win32 only. Its install script falls
+      # back to node-gyp, which fetches the Node headers for this exact version.
+      - name: Build node-pty
+        run: |
+          set -eu
+          cd /work/paseo
+          echo "BENCHSTEP node-pty $(date +%s)"
+          npm rebuild node-pty --foreground-scripts
+          find node_modules/node-pty/build/Release -maxdepth 1 -name '*.node' -o -maxdepth 1 -name spawn-helper | sort
+
+      - name: Check the native modules load
+        run: |
+          set -eu
+          cd /work/paseo
+          echo "BENCHSTEP native $(date +%s)"
+          cat > /work/native-check.cjs <<'JS'
+          const pty = require("node-pty");
+          const p = pty.spawn("/bin/sh", ["-c", "echo pty-ok"], { cols: 80, rows: 24 });
+          let out = "";
+          p.onData((d) => (out += d));
+          p.onExit(({ exitCode }) => {
+            if (!out.includes("pty-ok") || exitCode !== 0) {
+              console.error("native FAIL: node-pty", JSON.stringify(out), exitCode);
+              process.exit(1);
+            }
+            console.log("native ok: node-pty");
+            try {
+              require("sherpa-onnx-node");
+              console.log("native ok: sherpa-onnx-node");
+            } catch (e) {
+              console.error("native FAIL: sherpa-onnx-node", e && e.message);
+              process.exit(1);
+            }
+          });
+          JS
+          NODE_PATH=/work/paseo/node_modules node /work/native-check.cjs
+
+      # Prune before the smoke test, so the test runs on exactly what is shipped.
+      - name: Prune other platforms
+        run: |
+          set -eu
+          cd /work/paseo
+          echo "BENCHSTEP prune $(date +%s)"
+          before=$(du -sk node_modules | cut -f1)
+          rm -rf node_modules/node-pty/prebuilds node_modules/node-pty/deps node_modules/node-pty/build/Release/obj.target
+          for d in node_modules/@esbuild/* node_modules/sherpa-onnx-*; do
+            case "$d" in
+              */linux-x64|*/sherpa-onnx-linux-x64|*/sherpa-onnx-node) ;;
+              *) rm -rf "$d" ;;
+            esac
+          done
+          after=$(du -sk node_modules | cut -f1)
+          echo "pruned node_modules: ${before} KiB -> ${after} KiB"
+          ls node_modules/@esbuild; ls -d node_modules/sherpa-onnx-*
+          NODE_PATH=/work/paseo/node_modules node /work/native-check.cjs
+
+      - name: Smoke test
+        run: |
+          set -eu
+          . "$GITHUB_WORKSPACE/pins.env"
+          echo "BENCHSTEP smoke $(date +%s)"
+          # libkrun TSI: a listener on port 0 is unreachable and blocked sockets hold locks
+          # (forgejo-ci skill, section 3); the daemon opens port-0 listeners, so it runs under the shim.
+          curl -fsSL "$SHIM_REPO/raw/commit/$SHIM_COMMIT/loopback-port-shim.c" -o /work/loopback-port-shim.c
+          gcc -shared -fPIC -O2 -pthread -o /work/portshim.so /work/loopback-port-shim.c -ldl
+          mkdir -p /work/home
+          cd /work/paseo
+          LD_PRELOAD=/work/portshim.so HOME=/work/home PASEO_HOME=/work/home/.paseo \
+            PASEO_LISTEN=127.0.0.1:7263 PASEO_RELAY_ENABLED=false PASEO_WEB_UI_ENABLED=true \
+            PASEO_CLI=/work/paseo/node_modules/.bin/paseo PASEO_NODE_ENV=production \
+            node node_modules/@getpaseo/server/dist/scripts/supervisor-entrypoint.js > /work/smoke.log 2>&1 &
+          pid=$!
+          ok=0
+          i=0
+          while [ "$i" -lt 60 ]; do
+            if body=$(curl -fsS http://127.0.0.1:7263/api/health 2>/dev/null); then
+              echo "/api/health: $body"
+              ok=1
+              break
+            fi
+            kill -0 "$pid" 2>/dev/null || { echo "daemon exited early" >&2; break; }
+            i=$((i + 1))
+            sleep 2
+          done
+          if [ "$ok" = 1 ]; then
+            code=$(curl -sS -o /work/index.html -w '%{http_code}' http://127.0.0.1:7263/)
+            echo "web UI / -> HTTP $code, $(wc -c < /work/index.html) bytes"
+            [ "$code" = 200 ] && grep -qi '<html' /work/index.html || ok=0
+            LD_PRELOAD=/work/portshim.so HOME=/work/home PASEO_HOME=/work/home/.paseo \
+              node_modules/.bin/paseo --host 127.0.0.1:7263 ls || ok=0
+          fi
+          kill "$pid" 2>/dev/null || true
+          sleep 3
+          kill -9 "$pid" 2>/dev/null || true
+          echo "---- tail of smoke.log ----"
+          tail -n 60 /work/smoke.log
+          if [ "$ok" = 1 ]; then echo "smoke ok"; else echo "smoke FAILED" >&2; exit 1; fi
+
+      - name: Pack
+        run: |
+          set -eu
+          . "$GITHUB_WORKSPACE/pins.env"
+          cd /work/paseo
+          echo "BENCHSTEP pack $(date +%s)"
+          tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -C /work/paseo -cf - \
+            node_modules package.json package-lock.json \
+            | gzip -n > "/work/out/paseo-$PASEO_VERSION-linux-x64.tar.gz"
+          ls -l /work/out
+
+      - name: Publish
+        if: github.ref == 'refs/heads/main'
+        env:
+          PACKAGE_TOKEN: ${{ secrets.PACKAGE_TOKEN }}
+        run: |
+          set -eu
+          . "$GITHUB_WORKSPACE/pins.env"
+          echo "BENCHSTEP publish $(date +%s)"
+          f="paseo-$PASEO_VERSION-linux-x64.tar.gz"
+          url="https://forgejo.mit.edu/api/packages/djbclark/generic/paseo/$PASEO_VERSION-$GITHUB_RUN_NUMBER/$f"
+          printf 'header = "Authorization: token %s"\n' "$PACKAGE_TOKEN" |
+            curl --config - --fail-with-body -sS --upload-file "/work/out/$f" "$url" >/dev/null
+          sri="sha256-$(openssl dgst -sha256 -binary "/work/out/$f" | base64)"
+          echo "size $(wc -c < "/work/out/$f") bytes"
+          echo "PIN paseo $url $sri"
