@@ -1,5 +1,5 @@
 # Paseo (daemon, bundled web UI and CLI) for x86_64-linux from the tarball Forgejo CI built
-# (.forgejo/workflows/build.yml): `npm ci` from the committed lock, node-pty compiled against Node 22,
+# (.forgejo/workflows/build.yml): `npm ci` from the committed lock (upstream linux-x64 prebuilds, nothing compiled),
 # native modules and the daemon smoke-tested, other platforms pruned. A host that uses this compiles
 # nothing and downloads one file whose hash is pinned in pins.json.
 #

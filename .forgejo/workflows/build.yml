@@ -151,14 +151,22 @@ jobs:
             code=$(curl -sS -o /work/index.html -w '%{http_code}' http://127.0.0.1:7263/)
             echo "web UI / -> HTTP $code, $(wc -c < /work/index.html) bytes"
             [ "$code" = 200 ] && grep -qi '<html' /work/index.html || ok=0
-            LD_PRELOAD=/work/portshim.so HOME=/work/home PASEO_HOME=/work/home/.paseo \
-              node_modules/.bin/paseo --host 127.0.0.1:7263 ls || ok=0
+            # /api/health answers before the plugins have loaded; the WebSocket says 503 until then.
+            cli=0
+            i=0
+            while [ "$i" -lt 30 ]; do
+              if LD_PRELOAD=/work/portshim.so HOME=/work/home PASEO_HOME=/work/home/.paseo \
+                node_modules/.bin/paseo --host 127.0.0.1:7263 ls; then cli=1; break; fi
+              i=$((i + 1))
+              sleep 2
+            done
+            [ "$cli" = 1 ] || ok=0
           fi
           kill "$pid" 2>/dev/null || true
           sleep 3
           kill -9 "$pid" 2>/dev/null || true
           echo "---- tail of smoke.log ----"
-          tail -n 60 /work/smoke.log
+          tail -n 15 /work/smoke.log | cut -c1-400
           if [ "$ok" = 1 ]; then echo "smoke ok"; else echo "smoke FAILED" >&2; exit 1; fi
 
       - name: Pack

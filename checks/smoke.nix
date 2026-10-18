@@ -18,7 +18,9 @@ runCommand "paseo-smoke" { nativeBuildInputs = [ paseo curl ]; } ''
   done
   if [ $ok = 1 ]; then
     curl -fsS http://127.0.0.1:$port/ | grep -qi '<html' || ok=0
-    paseo --host 127.0.0.1:$port ls || ok=0
+    cli=0
+    for i in $(seq 30); do paseo --host 127.0.0.1:$port ls && { cli=1; break; }; sleep 2; done
+    [ $cli = 1 ] || ok=0
   fi
   kill $pid 2>/dev/null || true
   tail -n 40 $TMPDIR/daemon.log
