@@ -15,7 +15,10 @@ let
         paseoModule
         {
           boot.loader.grub.enable = false;
-          fileSystems."/".device = "nodev";
+          fileSystems."/" = {
+            device = "nodev";
+            fsType = "tmpfs";
+          };
           system.stateVersion = "26.05";
           services.tailscale.enable = true;
           services.paseo.package = paseo-bin;
