@@ -9,8 +9,8 @@
    line; copy its URL and hash into `pkgs/pins.json`. Flake attributes are built on the runner with
    bb-build's `nix-build` workflow (`repo=https://forgejo.mit.edu/djbclark/paseo-nix.git`), never on
    vps-primary or get. Runner facts and the TSI shim: the `forgejo-ci` skill.
-2. **Node major is fixed by the compile.** node-pty is built against `NODE_MAJOR` in `pins.env`; the
-   package wraps `nodejs_22`. Change both together.
+2. **One Node major.** CI runs `NODE_MAJOR` from `pins.env` and the package wraps `nodejs_22`; change
+   both together. Native modules (node-pty, sherpa-onnx) are upstream linux-x64 prebuilds.
 3. **No secrets in the repo or the Nix store** (both public). `services.paseo.settings` lands in the
    store: no passwords or tokens there; use `environmentFile`.
 4. **Never `tailscale funnel`, never a public port.** The daemon binds loopback; `tailscaleServe` is the

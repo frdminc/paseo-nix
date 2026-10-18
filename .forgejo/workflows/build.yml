@@ -1,6 +1,6 @@
 # Packs the Paseo daemon and CLI (@getpaseo/cli, https://github.com/getpaseo/paseo) as one Linux x64
 # glibc tarball and publishes it as a Forgejo generic package that a NixOS host downloads by hash.
-# node-pty has no Linux prebuild, so it is compiled here (the only compile); the host compiles nothing.
+# Nothing is compiled, here or on the host: every native module ships a linux-x64 prebuild.
 name: build
 
 on:
@@ -18,8 +18,8 @@ jobs:
     runs-on: ubuntu
     timeout-minutes: 45
     container:
-      # node:22-bookworm (Node 22 to match the Nix package's nodejs_22, glibc, gcc, make and python3
-      # for node-gyp). Pinned by digest: the runner never re-pulls an image.
+      # node:22-bookworm (Node 22, the Nix package's nodejs_22; glibc; gcc for the smoke-test shim).
+      # Pinned by digest: the runner never re-pulls an image.
       image: docker.io/library/node@sha256:0e5f906573693feaa1e21057ebdcfdb5bd5021f050b2dc7c9deceb629c7da2a8
     steps:
       # v4.3.0
@@ -60,15 +60,15 @@ jobs:
           test -d node_modules/@getpaseo/server/dist/server/web-ui
           du -sh node_modules
 
-      # The one compile: node-pty ships prebuilds for darwin and win32 only. Its install script falls
-      # back to node-gyp, which fetches the Node headers for this exact version.
-      - name: Build node-pty
+      # Nothing is compiled: node-pty (N-API) and sherpa-onnx ship linux-x64 prebuilds.
+      - name: Check the prebuilds
         run: |
           set -eu
           cd /work/paseo
-          echo "BENCHSTEP node-pty $(date +%s)"
-          npm rebuild node-pty --foreground-scripts
-          find node_modules/node-pty/build/Release -maxdepth 1 -name '*.node' -o -maxdepth 1 -name spawn-helper | sort
+          echo "BENCHSTEP prebuilds $(date +%s)"
+          ls -l node_modules/node-pty/prebuilds/linux-x64
+          test -f node_modules/node-pty/prebuilds/linux-x64/pty.node
+          ls node_modules/sherpa-onnx-linux-x64
 
       - name: Check the native modules load
         run: |
@@ -104,7 +104,10 @@ jobs:
           cd /work/paseo
           echo "BENCHSTEP prune $(date +%s)"
           before=$(du -sk node_modules | cut -f1)
-          rm -rf node_modules/node-pty/prebuilds node_modules/node-pty/deps node_modules/node-pty/build/Release/obj.target
+          for d in node_modules/node-pty/prebuilds/*; do
+            [ "${d##*/}" = linux-x64 ] || rm -rf "$d"
+          done
+          rm -rf node_modules/node-pty/deps node_modules/node-pty/third_party
           for d in node_modules/@esbuild/* node_modules/sherpa-onnx-*; do
             case "$d" in
               */linux-x64|*/sherpa-onnx-linux-x64|*/sherpa-onnx-node) ;;
@@ -113,7 +116,7 @@ jobs:
           done
           after=$(du -sk node_modules | cut -f1)
           echo "pruned node_modules: ${before} KiB -> ${after} KiB"
-          ls node_modules/@esbuild; ls -d node_modules/sherpa-onnx-*
+          ls node_modules/@esbuild node_modules/node-pty/prebuilds; ls -d node_modules/sherpa-onnx-*
           NODE_PATH=/work/paseo/node_modules node /work/native-check.cjs
 
       - name: Smoke test
