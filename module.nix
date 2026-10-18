@@ -7,7 +7,9 @@
 #      HTTPS, one unit per port, the way bb-nix does for BB. Never funnel.
 #   4. `dataDir` and PATH follow the run-as user's real home (users.users.<name>.home), so Paseo can run
 #      as an existing account such as BB's `bb` (home /var/lib/bb) and reuse its agent logins.
-#   5. `extraPackages`, `environmentFile`, `slice`, `memoryHigh`/`memoryMax` and `preload` (an
+#   5. Voice mode and dictation are off by default (`speech.enable`): on, the daemon downloads ~200 MB
+#      of speech models at startup.
+#   6. `extraPackages`, `environmentFile`, `slice`, `memoryHigh`/`memoryMax` and `preload` (an
 #      LD_PRELOAD library, for the libkrun TSI port shim on Hyades microVMs).
 #
 # Minimal use:
@@ -151,6 +153,15 @@ in
       description = "Serve the bundled web app at `/` on the daemon's port.";
     };
 
+    speech.enable = mkOption {
+      type = types.bool;
+      default = false;
+      description = ''
+        Voice mode and dictation. When on, the daemon downloads its local speech models (about
+        200 MB of sherpa-onnx STT/TTS models into `dataDir/models`) at startup. Off on servers.
+      '';
+    };
+
     inheritUserEnvironment = mkOption {
       type = types.bool;
       default = !dedicatedUser;
@@ -281,6 +292,8 @@ in
           PASEO_LISTEN = "${cfg.listenAddress}:${toString cfg.port}";
           PASEO_RELAY_ENABLED = lib.boolToString cfg.relay.enable;
           PASEO_WEB_UI_ENABLED = lib.boolToString cfg.webUi.enable;
+          PASEO_VOICE_MODE_ENABLED = lib.boolToString cfg.speech.enable;
+          PASEO_DICTATION_ENABLED = lib.boolToString cfg.speech.enable;
           PASEO_CLI = "${cfg.package}/bin/paseo";
           PATH = lib.mkForce unitPath;
         }
@@ -315,7 +328,6 @@ in
           // optionalAttrs (cfg.slice != null) { Slice = cfg.slice; }
           // optionalAttrs (cfg.memoryHigh != null) { MemoryHigh = cfg.memoryHigh; }
           // optionalAttrs (cfg.memoryMax != null) { MemoryMax = cfg.memoryMax; };
-      }
       };
     }
     // lib.listToAttrs (

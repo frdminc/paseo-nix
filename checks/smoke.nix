@@ -8,6 +8,7 @@ runCommand "paseo-smoke" { nativeBuildInputs = [ paseo curl ]; } ''
   mkdir -p $HOME
   port=$((20000 + $$ % 10000))
   PASEO_LISTEN=127.0.0.1:$port PASEO_RELAY_ENABLED=false PASEO_WEB_UI_ENABLED=true \
+    PASEO_VOICE_MODE_ENABLED=false PASEO_DICTATION_ENABLED=false \
     paseo-server > $TMPDIR/daemon.log 2>&1 &
   pid=$!
   ok=0
@@ -23,7 +24,9 @@ runCommand "paseo-smoke" { nativeBuildInputs = [ paseo curl ]; } ''
     [ $cli = 1 ] || ok=0
   fi
   kill $pid 2>/dev/null || true
-  tail -n 40 $TMPDIR/daemon.log
+  tail -n 20 $TMPDIR/daemon.log | cut -c1-300
+  # With speech off the daemon must not try to download models.
+  if grep -q 'model-downloader' $TMPDIR/daemon.log; then echo 'speech models downloaded with speech off' >&2; ok=0; fi
   [ $ok = 1 ]
   touch $out
 ''

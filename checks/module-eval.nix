@@ -50,6 +50,8 @@ runCommand "paseo-module-eval" { } ''
   grep -q 'PASEO_LISTEN=127.0.0.1:7263' "$u"
   grep -q 'PASEO_RELAY_ENABLED=false' "$u"
   grep -q 'PASEO_WEB_UI_ENABLED=true' "$u"
+  grep -q 'PASEO_VOICE_MODE_ENABLED=false' "$u"
+  grep -q 'PASEO_DICTATION_ENABLED=false' "$u"
   grep -q 'PASEO_HOSTNAMES=vps.example.ts.net' "$u"
   grep -q 'PATH=/var/lib/bb/.local/bin:' "$u"
   grep -q 'Slice=agents.slice' "$u"
