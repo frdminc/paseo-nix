@@ -212,6 +212,18 @@ in
       '';
     };
 
+    hostName = mkOption {
+      type = types.nullOr types.str;
+      default = null;
+      example = "get";
+      description = ''
+        Hostname the daemon (and the agents it starts) see, in a private UTS namespace
+        (`ProtectHostname=private:NAME`, systemd >= 258). Paseo names itself after the hostname on
+        Linux, with no override; a container or microVM whose hostname is an ID shows that ID in every
+        client. null keeps the system hostname.
+      '';
+    };
+
     slice = mkOption {
       type = types.nullOr types.str;
       default = null;
@@ -325,6 +337,7 @@ in
             StateDirectoryMode = "0700";
           }
           // optionalAttrs (cfg.environmentFile != null) { EnvironmentFile = cfg.environmentFile; }
+          // optionalAttrs (cfg.hostName != null) { ProtectHostname = "private:${cfg.hostName}"; }
           // optionalAttrs (cfg.slice != null) { Slice = cfg.slice; }
           // optionalAttrs (cfg.memoryHigh != null) { MemoryHigh = cfg.memoryHigh; }
           // optionalAttrs (cfg.memoryMax != null) { MemoryMax = cfg.memoryMax; };

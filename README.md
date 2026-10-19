@@ -30,7 +30,8 @@ use upstream's desktop app instead.
    package is the CI tarball; relay off and web UI on by default; port 7263 on loopback with an optional
    `tailscaleServe` (tailnet HTTPS, never funnel); it can run as an existing account and reuse that
    account's agent logins (`user`); voice and dictation off by default (`speech.enable`, which would
-   download ~200 MB of models); `extraPackages`, `environmentFile`, `slice`, `memoryHigh`/`memoryMax`,
+   download ~200 MB of models); `extraPackages`, `environmentFile`, `slice`, `memoryHigh`/`memoryMax`, `hostName` (the name clients show,
+   for a container or microVM whose hostname is an ID),
    and `preload` (an `LD_PRELOAD` library for the TSI shim on Hyades).
 4. `checks/`: `module-eval` (renders the units for a shared-user and a dedicated-user setup) and `smoke`
    (starts the packaged daemon). CI has no KVM, so there is no VM test.

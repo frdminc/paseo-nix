@@ -38,6 +38,7 @@ let
       user = "bb";
       hostnames = [ "vps.example.ts.net" ];
       slice = "agents.slice";
+      hostName = "vps";
       tailscaleServe.enable = true;
     };
   };
@@ -58,6 +59,7 @@ runCommand "paseo-module-eval" { } ''
   grep -q 'PASEO_HOSTNAMES=vps.example.ts.net' "$u"
   grep -q 'PATH=/var/lib/bb/.local/bin:' "$u"
   grep -q 'Slice=agents.slice' "$u"
+  grep -q 'ProtectHostname=private:vps' "$u"
   ! grep -q 'StateDirectory' "$u"
   grep -q 'tailscale serve --bg --https=7263 http://127.0.0.1:7263' ${
     shared.systemd.units."paseo-tailscale-serve-7263.service".unit
@@ -66,6 +68,7 @@ runCommand "paseo-module-eval" { } ''
   grep -q 'User=paseo' "$d"
   grep -q 'StateDirectory=paseo' "$d"
   grep -q 'PASEO_HOME=/var/lib/paseo' "$d"
+  ! grep -q 'ProtectHostname' "$d"
   echo ${toString (builtins.length shared.assertions)} assertions
   touch $out
 ''
