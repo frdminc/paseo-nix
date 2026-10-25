@@ -2,6 +2,6 @@
   "name": "paseo-bundle",
   "private": true,
   "dependencies": {
-    "@getpaseo/cli": "0.11.4"
+    "@getpaseo/cli": "0.13.0"
   }
 }
