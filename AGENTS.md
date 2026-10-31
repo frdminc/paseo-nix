@@ -18,3 +18,4 @@
    the boundary.
 5. Push with `~/src/djbclark-ade/skills/forgejo/scripts/git-forgejo -C ~/src/paseo-nix push origin main`.
    Style: `nixfmt`, numbered lists in docs, GNU tools by their g-names in Mac scripts.
+6. READMEs, runbooks and design docs describe the present state only: no dates of changes, no "removed/replaced/since", no history (djbclark, 2026-10-31); history lives in git.

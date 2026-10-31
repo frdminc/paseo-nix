@@ -4,7 +4,7 @@ NixOS module and CI-built package for [Paseo](https://github.com/getpaseo/paseo)
 source agentic development environment: a daemon that runs coding agents (Claude Code, Codex, Copilot,
 OpenCode, Pi and more, each in its own git worktree), with desktop, web, iOS, Android and CLI clients.
 
-Upstream ships its own flake, which builds Paseo from source on the host. This repo instead builds the
+Upstream ships its own flake, which builds Paseo from source on the host. This repo builds the
 release once on Forgejo CI (SIPB Hyades) and lets hosts download it by hash, so a small VPS or a Hyades
 microVM compiles nothing. In use on a Hetzner VPS and on `get.sipb.cloud`, a NixOS microVM on
 [SIPB Hyades](https://hyades.mit.edu) ([djbclark/get](https://forgejo.mit.edu/djbclark/get)).
