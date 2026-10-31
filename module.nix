@@ -4,16 +4,16 @@
 #   1. The default package is the CI-built tarball (pkgs/paseo-bin.nix), so a host compiles nothing.
 #   2. The relay is off by default (upstream: on, through app.paseo.sh) and the bundled web UI is on.
 #   3. Port 7263 (upstream 6767), always on loopback; `tailscaleServe` publishes it on the tailnet over
-#      HTTPS, one unit per port, the way bb-nix does for BB. Never funnel.
+#      HTTPS, one unit per port. Never funnel.
 #   4. `dataDir` and PATH follow the run-as user's real home (users.users.<name>.home), so Paseo can run
-#      as an existing account such as BB's `bb` (home /var/lib/bb) and reuse its agent logins.
+#      as an existing account such as `djbclark` (home /home/djbclark) and reuse its agent logins.
 #   5. Voice mode and dictation are off by default (`speech.enable`): on, the daemon downloads ~200 MB
 #      of speech models at startup.
 #   6. `extraPackages`, `environmentFile`, `slice`, `memoryHigh`/`memoryMax` and `preload` (an
 #      LD_PRELOAD library, for the libkrun TSI port shim on Hyades microVMs).
 #
 # Minimal use:
-#   services.paseo = { enable = true; user = "bb"; tailscaleServe.enable = true;
+#   services.paseo = { enable = true; user = "djbclark"; tailscaleServe.enable = true;
 #                      hostnames = [ "host.example.ts.net" ]; };
 {
   config,
@@ -38,8 +38,8 @@ let
       cfg.dataDir
     else
       config.users.users.${cfg.user}.home or "/home/${cfg.user}";
-  # Only a dedicated user's data dir is a systemd StateDirectory; inside another account's home (BB's
-  # /var/lib/bb/.paseo) tmpfiles makes it, so systemd never re-owns a directory BB also uses.
+  # Only a dedicated user's data dir is a systemd StateDirectory; inside another account's home (for
+  # example /home/djbclark/.paseo) tmpfiles makes it, so systemd never re-owns a directory the account also uses.
   underVarLib = dedicatedUser && lib.hasPrefix "/var/lib/" cfg.dataDir;
 
   # The run-as user's own tool directories first (native Claude Code, npm globals), then the packages.
@@ -72,7 +72,7 @@ let
 
   tailscale = config.services.tailscale.package;
   serveUnitName = port: "paseo-tailscale-serve-${toString port}";
-  # `tailscale serve` edits are compare-and-swap on one config; retry so two units (or BB's) changing it
+  # `tailscale serve` edits are compare-and-swap on one config; retry so two units changing it
   # together during a rebuild cannot lose with "etag mismatch". `$$` is systemd's escape for a literal `$`.
   retry = cmd: "${pkgs.bash}/bin/sh -c 'for i in 1 2 3 4 5 6; do ${cmd} && exit 0; sleep $$i; done; exit 1'";
 in
@@ -92,7 +92,7 @@ in
       default = "paseo";
       description = ''
         Account the daemon and every agent it starts run as. The default creates a system user
-        `paseo`; any other name must already exist (for example BB's `bb`, or a login user), and its
+        `paseo`; any other name must already exist (for example `djbclark`, or another login user), and its
         agent logins in that home are what Paseo's agents use.
       '';
     };
@@ -330,7 +330,7 @@ in
             KillSignal = "SIGTERM";
             TimeoutStopSec = 20;
             # Light hardening on purpose: the agents are the product and need a normal home, git, ssh
-            # and /tmp. The run-as account is the boundary, as for BB.
+            # and /tmp. The run-as account is the boundary.
           }
           // optionalAttrs underVarLib {
             StateDirectory = lib.removePrefix "/var/lib/" cfg.dataDir;

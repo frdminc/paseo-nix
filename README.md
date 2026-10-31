@@ -69,6 +69,6 @@ it lands in the world-readable Nix store.
    --ignore-scripts`. Push: `build.yml` runs.
 2. Copy the `PIN` line's URL and hash into `pkgs/pins.json`, push.
 3. Build `checks.x86_64-linux.module-eval` and `checks.x86_64-linux.smoke` on a runner (we use the
-   `nix-build` workflow in [djbclark/bb-build](https://forgejo.mit.edu/djbclark/bb-build)).
+   `nix-build` workflow in [djbclark/hyades-nix-build](https://forgejo.mit.edu/djbclark/hyades-nix-build)).
 
 Licence: Apache-2.0 (`LICENSE`), as upstream.
