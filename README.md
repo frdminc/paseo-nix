@@ -6,9 +6,8 @@ OpenCode, Pi and more, each in its own git worktree), with desktop, web, iOS, An
 
 Upstream ships its own flake, which builds Paseo from source on the host. This repo instead builds the
 release once on Forgejo CI (SIPB Hyades) and lets hosts download it by hash, so a small VPS or a Hyades
-microVM compiles nothing. In use on a Hetzner VPS. It also ran on `get`, a NixOS microVM on
-[SIPB Hyades](https://hyades.mit.edu) ([djbclark/get](https://forgejo.mit.edu/djbclark/get)), which is parked at
-the moment because I ran out of microVM slots; it may come back.
+microVM compiles nothing. In use on a Hetzner VPS and on `get.sipb.cloud`, a NixOS microVM on
+[SIPB Hyades](https://hyades.mit.edu) ([djbclark/get](https://forgejo.mit.edu/djbclark/get)).
 
 ## Who it is for
 
