@@ -17,11 +17,12 @@ use upstream's desktop app instead.
 
 ## What is here
 
-1. `.forgejo/workflows/build.yml`: `npm ci` of `@getpaseo/cli` (which brings the daemon and the bundled
-   web UI) from the committed lock in `bundle/`, checks the pinned npm integrity, loads the native modules
-   (node-pty and sherpa-onnx ship linux-x64 prebuilds, so nothing is compiled), prunes other platforms,
-   starts the daemon and checks `/api/health`, the web UI and `paseo ls`, then publishes
-   `paseo-<version>-linux-x64.tar.gz` as a Forgejo generic package and prints `PIN paseo <url> <hash>`.
+1. `.forgejo/workflows/build.yml`: checks out the pinned Paseo git commit in `pins.env`, builds and packs
+   the `@getpaseo/*` workspace packages (including the daemon, bundled web UI, built-in plugins and CLI),
+   installs them for `linux-x64` glibc using upstream `node-pty` and `sherpa-onnx` prebuilds, loads the
+   native modules, prunes other platforms, starts the daemon and checks `/api/health`, the web UI and
+   `paseo ls`, then publishes `paseo-<version>-linux-x64.tar.gz` as a Forgejo generic package and prints
+   `PIN paseo <url> <hash>`.
    On Hyades the smoke test runs under [loopback-port-shim](https://forgejo.mit.edu/djbclark/loopback-port-shim):
    the daemon opens port-0 listeners, which libkrun's TSI cannot reach otherwise.
 2. `pkgs/paseo-bin.nix` + `pkgs/pins.json`: the package (x86_64-linux), wrapping `nodejs_22`;
@@ -63,9 +64,8 @@ it lands in the world-readable Nix store.
 
 ## Bumping the version
 
-1. Edit `pins.env` (version and both npm integrities: `npm view @getpaseo/cli@X dist.integrity`, same
-   for `@getpaseo/server`) and `bundle/package.json`, then `cd bundle && npm install --package-lock-only
-   --ignore-scripts`. Push: `build.yml` runs.
+1. Edit `pins.env` (`PASEO_VERSION`, `PASEO_PACKAGE_VERSION`, `PASEO_FORK_BUILD`, `PASEO_SOURCE_REPO`,
+   and `PASEO_SOURCE_REV`). Push: `build.yml` runs.
 2. Copy the `PIN` line's URL and hash into `pkgs/pins.json`, push.
 3. Build `checks.x86_64-linux.module-eval` and `checks.x86_64-linux.smoke` on a runner (we use the
    `nix-build` workflow in [djbclark/hyades-nix-build](https://forgejo.mit.edu/djbclark/hyades-nix-build)).

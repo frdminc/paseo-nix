@@ -1,6 +1,7 @@
-# Packs the Paseo daemon and CLI (@getpaseo/cli, https://github.com/getpaseo/paseo) as one Linux x64
-# glibc tarball and publishes it as a Forgejo generic package that a NixOS host downloads by hash.
-# Nothing is compiled, here or on the host: every native module ships a linux-x64 prebuild.
+# Builds the Paseo daemon, bundled web UI and CLI from the pinned git commit in pins.env as one
+# Linux x64 glibc tarball and publishes it as a Forgejo generic package that NixOS hosts download
+# by hash. Native modules (node-pty, sherpa-onnx) use linux-x64 prebuilds, so nothing is compiled
+# on hosts.
 name: build
 
 on:
@@ -8,8 +9,6 @@ on:
     branches: [main]
     paths:
       - pins.env
-      - bundle/package.json
-      - bundle/package-lock.json
       - .forgejo/workflows/build.yml
   workflow_dispatch:
 
@@ -27,37 +26,93 @@ jobs:
 
       # Every step starts in the job's first cwd (forgejo-ci skill, runner fact 4b), so
       # each one cds to an absolute path.
-      - name: Check the pins against npm
+      - name: Fetch pinned Paseo source
         run: |
           set -eu
           cd "$GITHUB_WORKSPACE"
           . ./pins.env
-          echo "BENCHSTEP pins $(date +%s)"
+          echo "BENCHSTEP fetch $(date +%s)"
           node --version
           npm --version
           [ "$(node -p 'process.versions.node.split(".")[0]')" = "$NODE_MAJOR" ] || { echo "job Node is not $NODE_MAJOR" >&2; exit 1; }
-          for p in cli server; do
-            want=$(eval echo "\$PASEO_$(echo "$p" | tr a-z A-Z)_INTEGRITY")
-            got=$(npm view "@getpaseo/$p@$PASEO_VERSION" dist.integrity)
-            [ "$got" = "$want" ] || { echo "@getpaseo/$p integrity is $got, pinned $want" >&2; exit 1; }
-          done
-          bundled=$(node -p 'require("./bundle/package.json").dependencies["@getpaseo/cli"]')
-          [ "$bundled" = "$PASEO_VERSION" ] || { echo "bundle/package.json has @getpaseo/cli $bundled, pinned $PASEO_VERSION" >&2; exit 1; }
-          locked=$(node -p 'require("./bundle/package-lock.json").packages["node_modules/@getpaseo/server"].integrity')
-          [ "$locked" = "$PASEO_SERVER_INTEGRITY" ] || { echo "lock has @getpaseo/server $locked" >&2; exit 1; }
-          echo "pins ok: paseo $PASEO_VERSION"
+          mkdir -p /work
+          if ! mountpoint -q /work 2>/dev/null; then
+            mount -t tmpfs -o size=14G tmpfs /work || true
+          fi
+          mkdir -p /work/src /work/packs /work/paseo /work/out
+          cd /work/src
+          git init -q
+          git remote add origin "$PASEO_SOURCE_REPO"
+          git fetch --depth 1 origin "$PASEO_SOURCE_REV"
+          git checkout -q FETCH_HEAD
+          got_rev=$(git rev-parse HEAD)
+          [ "$got_rev" = "$PASEO_SOURCE_REV" ] || { echo "checked out $got_rev, pinned $PASEO_SOURCE_REV" >&2; exit 1; }
+          got_pkg_ver=$(node -p 'require("./package.json").version')
+          [ "$got_pkg_ver" = "$PASEO_PACKAGE_VERSION" ] || { echo "package.json version is $got_pkg_ver, pinned $PASEO_PACKAGE_VERSION" >&2; exit 1; }
+          echo "source ok: $PASEO_VERSION ($PASEO_SOURCE_REV)"
 
-      - name: Install from the committed lock
+      - name: Build and pack workspace packages
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
+          NODE_OPTIONS: --max-old-space-size=6144
         run: |
           set -eu
-          cd "$GITHUB_WORKSPACE"
-          echo "BENCHSTEP install $(date +%s)"
-          mkdir -p /work/paseo /work/out
-          cp bundle/package.json bundle/package-lock.json /work/paseo/
+          . "$GITHUB_WORKSPACE/pins.env"
+          cd /work/src
+          echo "BENCHSTEP build $(date +%s)"
+          node -e 'const fs=require("node:fs"); const pkg=JSON.parse(fs.readFileSync("package.json","utf8")); delete pkg.scripts.prepare; fs.writeFileSync("package.json", `${JSON.stringify(pkg, null, 2)}\n`);'
+          npm ci --no-audit --no-fund
+          npm run build:server
+          for ws in highlight relay protocol client plugin server cli; do
+            npm pack --workspace="@getpaseo/$ws" --pack-destination /work/packs
+            test -f "/work/packs/getpaseo-$ws-$PASEO_PACKAGE_VERSION.tgz"
+          done
+          ls -lh /work/packs
+          rm -rf /work/src
+
+      - name: Install packed bundle for linux-x64 glibc
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
+        run: |
+          set -eu
+          . "$GITHUB_WORKSPACE/pins.env"
           cd /work/paseo
-          npm ci --ignore-scripts --no-audit --no-fund --os=linux --cpu=x64 --libc=glibc
+          echo "BENCHSTEP install $(date +%s)"
+          cat > package.json <<EOF
+          {
+            "name": "paseo-bundle",
+            "private": true,
+            "version": "$PASEO_PACKAGE_VERSION",
+            "dependencies": {
+              "@getpaseo/cli": "file:/work/packs/getpaseo-cli-$PASEO_PACKAGE_VERSION.tgz"
+            },
+            "overrides": {
+              "@getpaseo/highlight": "file:/work/packs/getpaseo-highlight-$PASEO_PACKAGE_VERSION.tgz",
+              "@getpaseo/relay": "file:/work/packs/getpaseo-relay-$PASEO_PACKAGE_VERSION.tgz",
+              "@getpaseo/protocol": "file:/work/packs/getpaseo-protocol-$PASEO_PACKAGE_VERSION.tgz",
+              "@getpaseo/client": "file:/work/packs/getpaseo-client-$PASEO_PACKAGE_VERSION.tgz",
+              "@getpaseo/plugin": "file:/work/packs/getpaseo-plugin-$PASEO_PACKAGE_VERSION.tgz",
+              "@getpaseo/server": "file:/work/packs/getpaseo-server-$PASEO_PACKAGE_VERSION.tgz",
+              "@getpaseo/cli": "file:/work/packs/getpaseo-cli-$PASEO_PACKAGE_VERSION.tgz"
+            }
+          }
+          EOF
+          npm install --ignore-scripts --omit=dev --no-audit --no-fund --os=linux --cpu=x64 --libc=glibc
+          for ws in highlight relay protocol client plugin server cli; do
+            test -d "node_modules/@getpaseo/$ws"
+            test ! -L "node_modules/@getpaseo/$ws"
+          done
+          if grep -q 'registry\.npmjs\.org/@getpaseo/' package-lock.json; then
+            echo "ERROR: upstream npm @getpaseo/* leaked into package-lock.json" >&2
+            exit 1
+          fi
+          test -f node_modules/@getpaseo/cli/bin/paseo
           test -f node_modules/@getpaseo/server/dist/scripts/supervisor-entrypoint.js
-          test -d node_modules/@getpaseo/server/dist/server/web-ui
+          test -f node_modules/@getpaseo/server/dist/server/web-ui/index.html
+          test -d node_modules/@getpaseo/server/dist/server/builtin-plugins
+          test -d node_modules/@getpaseo/server/dist/server/skills
+          grep -rq --include='*.js' "djbclark" node_modules/@getpaseo/server/dist/server/web-ui
+          rm -rf /work/packs
           du -sh node_modules
 
       # Nothing is compiled: node-pty (N-API) and sherpa-onnx ship linux-x64 prebuilds.
@@ -66,8 +121,10 @@ jobs:
           set -eu
           cd /work/paseo
           echo "BENCHSTEP prebuilds $(date +%s)"
-          ls -l node_modules/node-pty/prebuilds/linux-x64
-          test -f node_modules/node-pty/prebuilds/linux-x64/pty.node
+          pty_dir=$(find node_modules -type d -path '*/node-pty/prebuilds/linux-x64' | head -n 1)
+          test -n "$pty_dir"
+          ls -l "$pty_dir"
+          test -f "$pty_dir/pty.node"
           ls node_modules/sherpa-onnx-linux-x64
 
       - name: Check the native modules load
@@ -76,7 +133,9 @@ jobs:
           cd /work/paseo
           echo "BENCHSTEP native $(date +%s)"
           cat > /work/native-check.cjs <<'JS'
-          const pty = require("node-pty");
+          const { createRequire } = require("node:module");
+          const serverRequire = createRequire("/work/paseo/node_modules/@getpaseo/server/package.json");
+          const pty = serverRequire("node-pty");
           const p = pty.spawn("/bin/sh", ["-c", "echo pty-ok"], { cols: 80, rows: 24 });
           let out = "";
           p.onData((d) => (out += d));
@@ -87,7 +146,7 @@ jobs:
             }
             console.log("native ok: node-pty");
             try {
-              require("sherpa-onnx-node");
+              serverRequire("sherpa-onnx-node");
               console.log("native ok: sherpa-onnx-node");
             } catch (e) {
               console.error("native FAIL: sherpa-onnx-node", e && e.message);
@@ -95,7 +154,7 @@ jobs:
             }
           });
           JS
-          NODE_PATH=/work/paseo/node_modules node /work/native-check.cjs
+          node /work/native-check.cjs
 
       # Prune before the smoke test, so the test runs on exactly what is shipped.
       - name: Prune other platforms
@@ -104,20 +163,29 @@ jobs:
           cd /work/paseo
           echo "BENCHSTEP prune $(date +%s)"
           before=$(du -sk node_modules | cut -f1)
-          for d in node_modules/node-pty/prebuilds/*; do
-            [ "${d##*/}" = linux-x64 ] || rm -rf "$d"
+          for pdir in $(find node_modules -type d -path '*/node-pty/prebuilds'); do
+            for d in "$pdir"/*; do
+              [ "${d##*/}" = linux-x64 ] || rm -rf "$d"
+            done
           done
-          rm -rf node_modules/node-pty/deps node_modules/node-pty/third_party
+          find node_modules -type d \( -path '*/node-pty/deps' -o -path '*/node-pty/third_party' \) -prune -exec rm -rf {} +
           for d in node_modules/@esbuild/* node_modules/sherpa-onnx-*; do
+            [ -e "$d" ] || continue
             case "$d" in
               */linux-x64|*/sherpa-onnx-linux-x64|*/sherpa-onnx-node) ;;
               *) rm -rf "$d" ;;
             esac
           done
+          for d in node_modules/@mariozechner/clipboard-*; do
+            [ -e "$d" ] || continue
+            case "$d" in
+              */clipboard-linux-x64-gnu) ;;
+              *) rm -rf "$d" ;;
+            esac
+          done
           after=$(du -sk node_modules | cut -f1)
           echo "pruned node_modules: ${before} KiB -> ${after} KiB"
-          ls node_modules/@esbuild node_modules/node-pty/prebuilds; ls -d node_modules/sherpa-onnx-*
-          NODE_PATH=/work/paseo/node_modules node /work/native-check.cjs
+          node /work/native-check.cjs
 
       - name: Smoke test
         run: |
@@ -132,6 +200,7 @@ jobs:
           cd /work/paseo
           LD_PRELOAD=/work/portshim.so HOME=/work/home PASEO_HOME=/work/home/.paseo \
             PASEO_LISTEN=127.0.0.1:7263 PASEO_RELAY_ENABLED=false PASEO_WEB_UI_ENABLED=true \
+            PASEO_VOICE_MODE_ENABLED=false PASEO_DICTATION_ENABLED=false \
             PASEO_CLI=/work/paseo/node_modules/.bin/paseo PASEO_NODE_ENV=production \
             node node_modules/@getpaseo/server/dist/scripts/supervisor-entrypoint.js > /work/smoke.log 2>&1 &
           pid=$!
@@ -166,7 +235,8 @@ jobs:
           sleep 3
           kill -9 "$pid" 2>/dev/null || true
           echo "---- tail of smoke.log ----"
-          tail -n 15 /work/smoke.log | cut -c1-400
+          tail -n 20 /work/smoke.log | cut -c1-400
+          if grep -q 'model-downloader' /work/smoke.log; then echo "speech models downloaded with speech off" >&2; ok=0; fi
           if [ "$ok" = 1 ]; then echo "smoke ok"; else echo "smoke FAILED" >&2; exit 1; fi
 
       - name: Pack
@@ -178,7 +248,8 @@ jobs:
           tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -C /work/paseo -cf - \
             node_modules package.json package-lock.json \
             | gzip -n > "/work/out/paseo-$PASEO_VERSION-linux-x64.tar.gz"
-          ls -l /work/out
+          ls -lh /work/out
+          sha256sum "/work/out/paseo-$PASEO_VERSION-linux-x64.tar.gz"
 
       - name: Publish
         if: github.ref == 'refs/heads/main'
@@ -193,5 +264,7 @@ jobs:
           printf 'header = "Authorization: token %s"\n' "$PACKAGE_TOKEN" |
             curl --config - --fail-with-body -sS --upload-file "/work/out/$f" "$url" >/dev/null
           sri="sha256-$(openssl dgst -sha256 -binary "/work/out/$f" | base64)"
+          hex="$(sha256sum "/work/out/$f" | awk '{print $1}')"
           echo "size $(wc -c < "/work/out/$f") bytes"
+          echo "SHA256_HEX $hex"
           echo "PIN paseo $url $sri"
