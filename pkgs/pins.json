@@ -1,7 +1,7 @@
 {
   "paseo": {
-    "version": "0.14.0",
-    "url": "https://forgejo.mit.edu/api/packages/djbclark/generic/paseo/0.14.0-5/paseo-0.14.0-linux-x64.tar.gz",
-    "hash": "sha256-jtueh9YsnrEggykOpfwZVzWcsrCg0wPSEZc8MfSQu6E="
+    "version": "0.18.1-fork5",
+    "url": "https://forgejo.mit.edu/api/packages/djbclark/generic/paseo/0.18.1-fork5-6/paseo-0.18.1-fork5-linux-x64.tar.gz",
+    "hash": "sha256-jYbuDV3QBzMha5z6glW6/kJd9A5u2p3kam02eDGuz/c="
   }
 }
