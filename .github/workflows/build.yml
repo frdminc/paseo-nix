@@ -1,5 +1,5 @@
 # Builds the Paseo daemon, bundled web UI and CLI from the pinned git commit in pins.env as one
-# Linux x64 glibc tarball and publishes it as a Forgejo generic package that NixOS hosts download
+# Linux x64 glibc tarball and publishes it as a GitHub Release asset that NixOS hosts download
 # by hash. Native modules (node-pty, sherpa-onnx) use linux-x64 prebuilds, so nothing is compiled
 # on hosts.
 name: build
@@ -9,23 +9,34 @@ on:
     branches: [main]
     paths:
       - pins.env
-      - .forgejo/workflows/build.yml
+      - .github/workflows/build.yml
+  pull_request:
+    paths:
+      - pins.env
+      - .github/workflows/build.yml
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   paseo:
-    runs-on: ubuntu
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     container:
-      # node:22-bookworm (Node 22, the Nix package's nodejs_22; glibc; gcc for the smoke-test shim).
-      # Pinned by digest: the runner never re-pulls an image.
+      # node:22-bookworm (Node 22, the Nix package's nodejs_22; glibc).
+      # Pinned by digest for reproducible build toolchains.
       image: docker.io/library/node@sha256:0e5f906573693feaa1e21057ebdcfdb5bd5021f050b2dc7c9deceb629c7da2a8
+    outputs:
+      paseo_version: ${{ steps.pack.outputs.paseo_version }}
+      paseo_source_rev: ${{ steps.pack.outputs.paseo_source_rev }}
+      tarball_name: ${{ steps.pack.outputs.tarball_name }}
+      sha256_hex: ${{ steps.pack.outputs.sha256_hex }}
+      sri_hash: ${{ steps.pack.outputs.sri_hash }}
     steps:
-      # v4.3.0
-      - uses: https://github.com/actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+      # v4.4.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
 
-      # Every step starts in the job's first cwd (forgejo-ci skill, runner fact 4b), so
-      # each one cds to an absolute path.
       - name: Fetch pinned Paseo source
         run: |
           set -eu
@@ -35,11 +46,7 @@ jobs:
           node --version
           npm --version
           [ "$(node -p 'process.versions.node.split(".")[0]')" = "$NODE_MAJOR" ] || { echo "job Node is not $NODE_MAJOR" >&2; exit 1; }
-          mkdir -p /work
-          if ! mountpoint -q /work 2>/dev/null; then
-            mount -t tmpfs -o size=14G tmpfs /work || true
-          fi
-          mkdir -p /work/src /work/packs /work/paseo /work/out
+          mkdir -p /work/src /work/packs /work/paseo "$GITHUB_WORKSPACE/out"
           cd /work/src
           git init -q
           git remote add origin "$PASEO_SOURCE_REPO"
@@ -60,7 +67,7 @@ jobs:
           . "$GITHUB_WORKSPACE/pins.env"
           cd /work/src
           echo "BENCHSTEP build $(date +%s)"
-          node -e 'const fs=require("node:fs"); const pkg=JSON.parse(fs.readFileSync("package.json","utf8")); delete pkg.scripts.prepare; fs.writeFileSync("package.json", `${JSON.stringify(pkg, null, 2)}\n`);'
+          node -e 'const fs=require("node:fs"); const pkg=JSON.parse(fs.readFileSync("package.json","utf8")); delete pkg.scripts.prepare; fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");'
           npm ci --no-audit --no-fund
           npm run build:server
           for ws in highlight relay protocol client plugin server cli; do
@@ -112,6 +119,7 @@ jobs:
           test -d node_modules/@getpaseo/server/dist/server/builtin-plugins
           test -d node_modules/@getpaseo/server/dist/server/skills
           grep -rq --include='*.js' "djbclark" node_modules/@getpaseo/server/dist/server/web-ui
+          grep -rq "djbclark fork $PASEO_FORK_BUILD" node_modules/@getpaseo/server/dist
           rm -rf /work/packs
           du -sh node_modules
 
@@ -163,7 +171,7 @@ jobs:
           cd /work/paseo
           echo "BENCHSTEP prune $(date +%s)"
           before=$(du -sk node_modules | cut -f1)
-          for pdir in $(find node_modules -type d -path '*/node-pty/prebuilds'); do
+          find node_modules -type d -path '*/node-pty/prebuilds' | while IFS= read -r pdir; do
             for d in "$pdir"/*; do
               [ "${d##*/}" = linux-x64 ] || rm -rf "$d"
             done
@@ -190,15 +198,10 @@ jobs:
       - name: Smoke test
         run: |
           set -eu
-          . "$GITHUB_WORKSPACE/pins.env"
           echo "BENCHSTEP smoke $(date +%s)"
-          # libkrun TSI: a listener on port 0 is unreachable and blocked sockets hold locks
-          # (forgejo-ci skill, section 3); the daemon opens port-0 listeners, so it runs under the shim.
-          curl -fsSL "$SHIM_REPO/raw/commit/$SHIM_COMMIT/loopback-port-shim.c" -o /work/loopback-port-shim.c
-          gcc -shared -fPIC -O2 -pthread -o /work/portshim.so /work/loopback-port-shim.c -ldl
           mkdir -p /work/home
           cd /work/paseo
-          LD_PRELOAD=/work/portshim.so HOME=/work/home PASEO_HOME=/work/home/.paseo \
+          HOME=/work/home PASEO_HOME=/work/home/.paseo \
             PASEO_LISTEN=127.0.0.1:7263 PASEO_RELAY_ENABLED=false PASEO_WEB_UI_ENABLED=true \
             PASEO_VOICE_MODE_ENABLED=false PASEO_DICTATION_ENABLED=false \
             PASEO_CLI=/work/paseo/node_modules/.bin/paseo PASEO_NODE_ENV=production \
@@ -224,7 +227,7 @@ jobs:
             cli=0
             i=0
             while [ "$i" -lt 30 ]; do
-              if LD_PRELOAD=/work/portshim.so HOME=/work/home PASEO_HOME=/work/home/.paseo \
+              if HOME=/work/home PASEO_HOME=/work/home/.paseo \
                 node_modules/.bin/paseo --host 127.0.0.1:7263 ls; then cli=1; break; fi
               i=$((i + 1))
               sleep 2
@@ -240,31 +243,94 @@ jobs:
           if [ "$ok" = 1 ]; then echo "smoke ok"; else echo "smoke FAILED" >&2; exit 1; fi
 
       - name: Pack
+        id: pack
         run: |
           set -eu
           . "$GITHUB_WORKSPACE/pins.env"
           cd /work/paseo
           echo "BENCHSTEP pack $(date +%s)"
+          f="paseo-$PASEO_VERSION-linux-x64.tar.gz"
+          out="$GITHUB_WORKSPACE/out"
+          mkdir -p "$out"
           tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -C /work/paseo -cf - \
             node_modules package.json package-lock.json \
-            | gzip -n > "/work/out/paseo-$PASEO_VERSION-linux-x64.tar.gz"
-          ls -lh /work/out
-          sha256sum "/work/out/paseo-$PASEO_VERSION-linux-x64.tar.gz"
+            | gzip -n > "$out/$f"
+          (cd "$out" && sha256sum "$f" > SHA256SUMS)
+          ls -lh "$out"
+          cat "$out/SHA256SUMS"
+          sri="sha256-$(openssl dgst -sha256 -binary "$out/$f" | base64)"
+          hex="$(awk '{print $1}' "$out/SHA256SUMS")"
+          echo "size $(wc -c < "$out/$f") bytes"
+          echo "SHA256_HEX $hex"
+          echo "SRI $sri"
+          {
+            echo "paseo_version=$PASEO_VERSION"
+            echo "paseo_source_rev=$PASEO_SOURCE_REV"
+            echo "tarball_name=$f"
+            echo "sha256_hex=$hex"
+            echo "sri_hash=$sri"
+          } >> "$GITHUB_OUTPUT"
 
-      - name: Publish
-        if: github.ref == 'refs/heads/main'
+      # v4.6.2
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: paseo-linux-x64-bundle
+          path: out/
+          retention-days: 14
+
+  publish:
+    needs: paseo
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      # v4.3.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: paseo-linux-x64-bundle
+          path: out
+
+      - name: Publish GitHub Release
         env:
-          PACKAGE_TOKEN: ${{ secrets.PACKAGE_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          PASEO_VERSION: ${{ needs.paseo.outputs.paseo_version }}
+          PASEO_SOURCE_REV: ${{ needs.paseo.outputs.paseo_source_rev }}
+          TARBALL_NAME: ${{ needs.paseo.outputs.tarball_name }}
+          SHA256_HEX: ${{ needs.paseo.outputs.sha256_hex }}
+          SRI_HASH: ${{ needs.paseo.outputs.sri_hash }}
         run: |
           set -eu
-          . "$GITHUB_WORKSPACE/pins.env"
-          echo "BENCHSTEP publish $(date +%s)"
-          f="paseo-$PASEO_VERSION-linux-x64.tar.gz"
-          url="https://forgejo.mit.edu/api/packages/djbclark/generic/paseo/$PASEO_VERSION-$GITHUB_RUN_NUMBER/$f"
-          printf 'header = "Authorization: token %s"\n' "$PACKAGE_TOKEN" |
-            curl --config - --fail-with-body -sS --upload-file "/work/out/$f" "$url" >/dev/null
-          sri="sha256-$(openssl dgst -sha256 -binary "/work/out/$f" | base64)"
-          hex="$(sha256sum "/work/out/$f" | awk '{print $1}')"
-          echo "size $(wc -c < "/work/out/$f") bytes"
-          echo "SHA256_HEX $hex"
-          echo "PIN paseo $url $sri"
+          (cd out && sha256sum -c SHA256SUMS)
+          actual_hex="$(awk '{print $1}' out/SHA256SUMS)"
+          [ "$actual_hex" = "$SHA256_HEX" ] || { echo "SHA256 mismatch: $actual_hex != $SHA256_HEX" >&2; exit 1; }
+          tag="paseo-${PASEO_VERSION}-r${GITHUB_RUN_NUMBER}"
+          notes=$(cat <<EOF
+          Prebuilt Linux x64 glibc Paseo bundle.
+
+          - Version: \`${PASEO_VERSION}\`
+          - Source commit: \`${PASEO_SOURCE_REV}\`
+          - SHA256 (hex): \`${SHA256_HEX}\`
+          - Nix SRI: \`${SRI_HASH}\`
+          - Workflow run: https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
+          EOF
+          )
+          gh release create "$tag" "out/${TARBALL_NAME}" out/SHA256SUMS \
+            --target "$GITHUB_SHA" \
+            --title "Paseo ${PASEO_VERSION} (run ${GITHUB_RUN_NUMBER})" \
+            --notes "$notes"
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}/${TARBALL_NAME}"
+          downloaded_hex="$(curl -fsSL "$url" | sha256sum | awk '{print $1}')"
+          [ "$downloaded_hex" = "$SHA256_HEX" ] || { echo "Published asset SHA256 mismatch: $downloaded_hex != $SHA256_HEX" >&2; exit 1; }
+          echo "size $(wc -c < "out/${TARBALL_NAME}") bytes"
+          echo "SHA256_HEX ${SHA256_HEX}"
+          echo "PIN paseo ${url} ${SRI_HASH}"
+          {
+            echo "## Published Paseo Linux x64 Bundle"
+            echo ""
+            echo "- Tag: \`${tag}\`"
+            echo "- Source: \`${PASEO_SOURCE_REV}\`"
+            echo "- SHA256: \`${SHA256_HEX}\`"
+            echo "- Pin: \`PIN paseo ${url} ${SRI_HASH}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

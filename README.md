@@ -5,36 +5,35 @@ source agentic development environment: a daemon that runs coding agents (Claude
 OpenCode, Pi and more, each in its own git worktree), with desktop, web, iOS, Android and CLI clients.
 
 Upstream ships its own flake, which builds Paseo from source on the host. This repo builds the
-release once on Forgejo CI (SIPB Hyades) and lets hosts download it by hash, so a small VPS or a Hyades
-microVM compiles nothing. In use on a Hetzner VPS and on `get.sipb.cloud`, a NixOS microVM on
-[SIPB Hyades](https://hyades.mit.edu) ([djbclark/get](https://forgejo.mit.edu/djbclark/get)).
+release once on GitHub Actions and lets hosts download it by hash, so a small VPS or a microVM compiles
+nothing.
 
 ## Who it is for
 
-SIPB members (or anyone) who want Paseo on a NixOS machine, especially a Hyades microVM or a small VPS
-where building Paseo's npm tree from source is slow or impossible. If you just want Paseo on a laptop,
-use upstream's desktop app instead.
+Anyone who wants Paseo on a NixOS machine, especially a small VPS or microVM where building Paseo's npm
+tree from source is slow or impossible. If you just want Paseo on a laptop, use upstream's desktop app
+instead.
 
 ## What is here
 
-1. `.forgejo/workflows/build.yml`: checks out the pinned Paseo git commit in `pins.env`, builds and packs
+1. `.github/workflows/build.yml`: checks out the pinned Paseo git commit in `pins.env`, builds and packs
    the `@getpaseo/*` workspace packages (including the daemon, bundled web UI, built-in plugins and CLI),
    installs them for `linux-x64` glibc using upstream `node-pty` and `sherpa-onnx` prebuilds, loads the
    native modules, prunes other platforms, starts the daemon and checks `/api/health`, the web UI and
-   `paseo ls`, then publishes `paseo-<version>-linux-x64.tar.gz` as a Forgejo generic package and prints
-   `PIN paseo <url> <hash>`.
-   On Hyades the smoke test runs under [loopback-port-shim](https://forgejo.mit.edu/djbclark/loopback-port-shim):
-   the daemon opens port-0 listeners, which libkrun's TSI cannot reach otherwise.
-2. `pkgs/paseo-bin.nix` + `pkgs/pins.json`: the package (x86_64-linux), wrapping `nodejs_22`;
+   `paseo ls`, then publishes `paseo-<version>-linux-x64.tar.gz` and `SHA256SUMS` as a GitHub Release
+   asset and prints `PIN paseo <url> <hash>`.
+2. `.github/workflows/flake-check.yml`: installs Nix on `ubuntu-latest` and runs `nix flake check`
+   (`checks.x86_64-linux.module-eval` and `checks.x86_64-linux.smoke`).
+3. `pkgs/paseo-bin.nix` + `pkgs/pins.json`: the package (x86_64-linux), wrapping `nodejs_22`;
    `bin/paseo-server` is the daemon, `bin/paseo` the CLI.
-3. `module.nix`: `services.paseo`, adapted from upstream's `nix/module.nix`. Differences: the default
+4. `module.nix`: `services.paseo`, adapted from upstream's `nix/module.nix`. Differences: the default
    package is the CI tarball; relay off and web UI on by default; port 7263 on loopback with an optional
    `tailscaleServe` (tailnet HTTPS, never funnel); it can run as an existing account and reuse that
    account's agent logins (`user`); voice and dictation off by default (`speech.enable`, which would
-   download ~200 MB of models); `extraPackages`, `environmentFile`, `slice`, `memoryHigh`/`memoryMax`, `hostName` (the name clients show,
-   for a container or microVM whose hostname is an ID),
-   and `preload` (an `LD_PRELOAD` library for the TSI shim on Hyades).
-4. `checks/`: `module-eval` (renders the units for a shared-user and a dedicated-user setup) and `smoke`
+   download ~200 MB of models); `extraPackages`, `environmentFile`, `slice`, `memoryHigh`/`memoryMax`,
+   `hostName` (the name clients show, for a container or microVM whose hostname is an ID), and `preload`
+   (an `LD_PRELOAD` library for microVM environments that need one).
+5. `checks/`: `module-eval` (renders the units for a shared-user and a dedicated-user setup) and `smoke`
    (starts the packaged daemon). CI has no KVM, so there is no VM test.
 
 ## Use
@@ -42,7 +41,7 @@ use upstream's desktop app instead.
 ```nix
 # flake.nix
 inputs.paseo-nix = {
-  url = "git+https://forgejo.mit.edu/djbclark/paseo-nix";
+  url = "github:frdminc/paseo-nix";
   inputs.nixpkgs.follows = "nixpkgs";
 };
 # a NixOS module
@@ -65,9 +64,9 @@ it lands in the world-readable Nix store.
 ## Bumping the version
 
 1. Edit `pins.env` (`PASEO_VERSION`, `PASEO_PACKAGE_VERSION`, `PASEO_FORK_BUILD`, `PASEO_SOURCE_REPO`,
-   and `PASEO_SOURCE_REV`). Push: `build.yml` runs.
-2. Copy the `PIN` line's URL and hash into `pkgs/pins.json`, push.
-3. Build `checks.x86_64-linux.module-eval` and `checks.x86_64-linux.smoke` on a runner (we use the
-   `nix-build` workflow in [djbclark/hyades-nix-build](https://forgejo.mit.edu/djbclark/hyades-nix-build)).
+   and `PASEO_SOURCE_REV`). Push to `main`: `.github/workflows/build.yml` runs and publishes a release.
+2. Copy the `PIN` line's URL and hash into `pkgs/pins.json`, push to `main`:
+   `.github/workflows/flake-check.yml` builds `checks.x86_64-linux.module-eval` and
+   `checks.x86_64-linux.smoke`.
 
 Licence: Apache-2.0 (`LICENSE`), as upstream.
