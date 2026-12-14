@@ -317,6 +317,7 @@ jobs:
           EOF
           )
           gh release create "$tag" "out/${TARBALL_NAME}" out/SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "Paseo ${PASEO_VERSION} (run ${GITHUB_RUN_NUMBER})" \
             --notes "$notes"
