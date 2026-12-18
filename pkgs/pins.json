@@ -1,7 +1,7 @@
 {
   "paseo": {
     "version": "0.21.1-fork14",
-    "url": "https://github.com/frdminc/paseo-nix/releases/download/paseo-0.21.1-fork14-r3/paseo-0.21.1-fork14-linux-x64.tar.gz",
-    "hash": "sha256-scCj/UGRxA4qPlOqif0Yk7d9V2uxrw5EWHE8iSVZG1M="
+    "url": "https://github.com/frdminc/paseo-nix/releases/download/paseo-0.21.1-fork14-r4/paseo-0.21.1-fork14-linux-x64.tar.gz",
+    "hash": "sha256-4WiIG/797k+xuaJGpjHalj1JNvQgpI4LIOFiTEUlV9c="
   }
 }
